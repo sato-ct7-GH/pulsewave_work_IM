@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>パルス波のすれ違い（重ね合わせの原理）問題生成</title>
+<style>
+  :root{
+    --red:#d62828; --blue:#1f6fd1; --sum:#1b7f3b; --ink:#222; --grid:#c9c9c9; --bg:#f6f7f9;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:#fff;border-bottom:1px solid #ddd;padding:12px 20px}
+  header h1{font-size:1.15rem;margin:0}
+  header p{margin:4px 0 0;font-size:.9rem;color:#555}
+  main{max-width:640px;margin:0 auto;padding:16px}
+  .panel{background:#fff;border:1px solid #ddd;border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  .settings{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;font-size:.92rem}
+  .settings label{display:flex;align-items:center;gap:6px}
+  select{font-size:.92rem;padding:3px 6px}
+  .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;margin:6px 0 4px}
+  button{font-size:1rem;padding:9px 16px;border-radius:8px;border:1px solid #bbb;background:#fff;cursor:pointer;font-family:inherit}
+  button:hover:not(:disabled){background:#f0f4ff}
+  button:disabled{opacity:.4;cursor:default}
+  button.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+  button.primary:hover:not(:disabled){background:#185bb0}
+  button.newq{background:#333;color:#fff;border-color:#333}
+  .status{text-align:center;font-size:1.25rem;font-weight:bold;margin:8px 0 2px}
+  .status small{display:block;font-size:.85rem;font-weight:normal;color:#666;margin-top:2px}
+  .progress{display:flex;justify-content:center;gap:6px;margin:6px 0 10px}
+  .dot{width:12px;height:12px;border-radius:50%;background:#ddd}
+  .dot.on{background:var(--blue)}
+  .frame{display:flex;align-items:center;gap:8px;margin:6px 0}
+  .frame .lbl{width:70px;text-align:right;font-weight:bold;font-size:1.05rem;flex-shrink:0}
+  .frame svg{width:100%;height:auto;max-width:440px}
+  .legend{display:flex;flex-wrap:wrap;gap:16px;font-size:.85rem;color:#444;justify-content:center;margin-top:6px}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .sw{display:inline-block;width:26px;height:0;border-top:3px solid}
+  .note{font-size:.82rem;color:#666;text-align:center;margin-top:4px}
+  @media print{
+    header,.settings,.controls,.progress,.note{display:none}
+    .panel{border:none}
+    body{background:#fff}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>パルス波のすれ違い ― 重ね合わせの原理</h1>
+  <p>右向き・左向きに 1 秒間に 1 マス進む 2 つのパルス波。「1秒進める」で 1 秒後ごとの様子を表示します。</p>
+</header>
+<main>
+  <div class="panel settings">
+    <label>パルスの形
+      <select id="shapeSel">
+        <option value="rect">長方形のみ</option>
+        <option value="step" selected>段差ありも含む（縦・横線）</option>
+        <option value="slant">斜めの線も含む</option>
+      </select>
+    </label>
+    <label id="levelWrap" style="display:none">斜め線の難易度
+      <select id="levelSel">
+        <option value="easy" selected>easy（斜め線1本・傾き±1）</option>
+        <option value="medium">medium（斜め線1本・傾き±0.5か±2）</option>
+        <option value="hard">hard（斜め線いくつでも・傾き3種）</option>
+      </select>
+    </label>
+    <label>向き（変位の正負）
+      <select id="signSel">
+        <option value="random" selected>ランダム</option>
+        <option value="same">同じ向き（強め合う）</option>
+        <option value="opp">逆向き（弱め合う）</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="showInd" checked>個々の波を表示（重なり中は点線）</label>
+    <label><input type="checkbox" id="showSum" checked>合成波を表示</label>
+    <label><input type="checkbox" id="stack">これまでの図を並べて表示</label>
+  </div>
+
+  <div class="panel">
+    <div class="controls">
+      <button id="btnFirst" title="0秒の図に戻る">⏮ 最初へ</button>
+      <button id="btnBack" title="←キー">◀ 1秒戻す</button>
+      <button id="btnNext" class="primary" title="→キー／スペース">1秒進める ▶</button>
+      <button id="btnNew" class="newq" title="Nキー">新しい問題</button>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="progress" id="progress"></div>
+    <div id="frames"></div>
+    <div class="legend">
+      <span><i class="sw" style="border-color:var(--red)"></i>右へ進む波</span>
+      <span><i class="sw" style="border-color:var(--blue)"></i>左へ進む波</span>
+      <span><i class="sw" style="border-color:var(--sum);border-top-width:4px"></i>合成波</span>
+    </div>
+    <div class="note">キー操作：→ / スペース＝進める　← ＝戻す　N ＝新しい問題</div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const COLS = 10;      // 横のマス数
+  const R = 4;          // 基準線から上下のマス数（合成で±4まで）
+  const CELL = 40;
+  const TOP = 34;       // 矢印用の余白
+  const LEFT = 4;
+
+  let prob = null;      // {A:{h,start}, B:{h,start}, T}
+  let t = 0;
+
+  const $ = id => document.getElementById(id);
+  const ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+
+  // ---- パルスの生成 ----
+  // パルスは各マスの [左端の高さ, 右端の高さ] の配列で表す。
+  // 左右が等しければ横線、異なれば斜め線。隣のマスと高さが食い違う所は縦線になる。
+  // マスの中では直線なので、マスごとに両端の値を足せば合成波も正確に求まる。
+  function genPulse(sign, shape) {
+    const w = ri(2, 4);
+    let h;
+    if (shape === 'rect') {
+      const v = sign * ri(1, 2);
+      h = Array.from({length: w}, () => [v, v]);
+    } else if (shape === 'step') {
+      // 途中で 0 に戻ると 2 つのパルスに見えるので、高さは 1 か 2
+      let v;
+      do {
+        v = Array.from({length: w}, () => sign * ri(1, 2));
+      } while (Math.random() < 0.7 && v.every(x => x === v[0]));
+      h = v.map(x => [x, x]);
+    } else {
+      h = genSlantPulse(w, $('levelSel').value).map(([a, b]) => [sign * a, sign * b]);
+    }
+    return h;
+  }
+
+  // 斜め線を含むパルス（大きさだけで作り、あとで符号をつける）
+  // 線分の種類：横線、傾き±1（1マスで1）、傾き±2（1マスで2）、傾き±0.5（2マスで1）
+  // 両端は 0 から始まる（縦線なし）か、1・2 の高さから縦線で立ち上がる
+  // level: easy＝斜め線1本・傾き±1 / medium＝斜め線1本・傾き±0.5か±2 / hard＝制限なし
+  function genSlantPulse(w, level = 'hard') {
+    const ALL = [
+      {dx: 1, dy: 0,  wt: 2,   k: 'flat'},
+      {dx: 1, dy: 1,  wt: 2,   k: 's1'}, {dx: 1, dy: -1, wt: 2,   k: 's1'},
+      {dx: 1, dy: 2,  wt: 1.5, k: 's2'}, {dx: 1, dy: -2, wt: 1.5, k: 's2'},
+      {dx: 2, dy: 1,  wt: 1.8, k: 's05'}, {dx: 2, dy: -1, wt: 1.8, k: 's05'},
+    ];
+    const allowed = level === 'easy' ? ['flat', 's1']
+                  : level === 'medium' ? ['flat', 's2', 's05']
+                  : ['flat', 's1', 's2', 's05'];
+    const maxSlant = level === 'hard' ? Infinity : 1;
+    const SEGS = ALL.filter(s => allowed.includes(s.k))
+      // medium では傾き±2 が出にくいので重みを上げて 0.5 と同程度にする
+      .map(s => level === 'medium' && s.k === 's2' ? {...s, wt: s.wt * 3} : s);
+    for (let tries = 0; tries < 2000; tries++) {
+      let v = ri(0, 2), x = 0, ok = true, nSlant = 0;
+      const cells = [];
+      while (x < w) {
+        const cand = SEGS.filter(s => {
+          const nx = x + s.dx, nv = v + s.dy;
+          if (s.dy !== 0 && nSlant >= maxSlant) return false;
+          if (nx > w || nv < 0 || nv > 2) return false;
+          if (nv === 0 && nx < w) return false;      // 途中で 0 に戻らない
+          if (v === 0 && s.dy === 0) return false;   // 基準線上の横線は不可
+          return true;
+        });
+        if (!cand.length) { ok = false; break; }
+        let r = Math.random() * cand.reduce((a, s) => a + s.wt, 0);
+        const s = cand.find(c => (r -= c.wt) < 0) || cand[cand.length - 1];
+        const nv = v + s.dy;
+        if (s.dx === 1) cells.push([v, nv]);
+        else { const m = (v + nv) / 2; cells.push([v, m], [m, nv]); }
+        if (s.dy !== 0) nSlant++;
+        x += s.dx; v = nv;
+      }
+      if (ok && nSlant > 0) return cells;
+    }
+    return Array.from({length: w}, (_, i) => [i === 0 ? 0 : 1, 1]);  // 念のため
+  }
+
+  function newProblem() {
+    const shape = $('shapeSel').value;
+    const signMode = $('signSel').value;
+    const sA = Math.random() < 0.5 ? 1 : -1;
+    let sB;
+    if (signMode === 'same') sB = sA;
+    else if (signMode === 'opp') sB = -sA;
+    else sB = Math.random() < 0.5 ? 1 : -1;
+
+    const hA = genPulse(sA, shape);
+    const hB = genPulse(sB, shape);
+    const wA = hA.length, wB = hB.length;
+    // 0秒での間隔は 1 マス。完全に離れてもとの形に戻った最初の時刻で終了
+    const g = 1;
+    const T = Math.ceil((wA + wB + g) / 2);
+
+    // 全時刻で占める範囲を求めて中央に配置
+    const a0 = 0, b0 = wA + g;
+    let mn = Infinity, mx = -Infinity;
+    for (let s = 0; s <= T; s++) {
+      mn = Math.min(mn, a0 + s, b0 - s);
+      mx = Math.max(mx, a0 + s + wA, b0 - s + wB);
+    }
+    const off = Math.floor((COLS - (mx - mn)) / 2) - mn;
+    prob = { A: {h: hA, start: a0 + off}, B: {h: hB, start: b0 + off}, T };
+    t = 0;
+    render();
+  }
+
+  // ---- 時刻 s における状態 ----
+  function state(s) {
+    const aS = prob.A.start + s, bS = prob.B.start - s;
+    const sum = Array.from({length: COLS}, () => [0, 0]);
+    const occA = Array(COLS).fill(false), occB = Array(COLS).fill(false);
+    const add = (h, st, occ) => h.forEach(([a, b], i) => {
+      const x = st + i;
+      if (x >= 0 && x < COLS) { sum[x][0] += a; sum[x][1] += b; occ[x] = true; }
+    });
+    add(prob.A.h, aS, occA);
+    add(prob.B.h, bS, occB);
+    const overlap = occA.some((o, x) => o && occB[x]);
+    return { aS, bS, sum, overlap };
+  }
+
+  // ---- SVG 描画 ----
+  const X = c => LEFT + c * CELL;
+  const Y = h => TOP + (R - h) * CELL;
+
+  function pulsePoints(start, h) {
+    const pts = [[start, 0]];
+    h.forEach(([a, b], i) => { pts.push([start + i, a]); pts.push([start + i + 1, b]); });
+    pts.push([start + h.length, 0]);
+    return pts.map(([c, v]) => `${X(c)},${Y(v)}`).join(' ');
+  }
+
+  function arrow(cx, dir, color) {
+    const y = dir > 0 ? TOP - 22 : TOP - 9, L = 22, x1 = cx - dir * L / 2, x2 = cx + dir * L / 2;
+    return `<line x1="${x1}" y1="${y}" x2="${x2 - dir * 6}" y2="${y}" stroke="${color}" stroke-width="3"/>
+            <polygon points="${x2},${y} ${x2 - dir * 9},${y - 6} ${x2 - dir * 9},${y + 6}" fill="${color}"/>`;
+  }
+
+  function drawFrame(s) {
+    const W = LEFT * 2 + COLS * CELL, H = TOP + 2 * R * CELL + 6;
+    const st = state(s);
+    const showInd = $('showInd').checked, showSum = $('showSum').checked;
+    let g = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    g += `<rect x="${X(0)}" y="${Y(R)}" width="${COLS * CELL}" height="${2 * R * CELL}" fill="#fff"/>`;
+    for (let c = 0; c <= COLS; c++)
+      g += `<line x1="${X(c)}" y1="${Y(R)}" x2="${X(c)}" y2="${Y(-R)}" stroke="var(--grid)" stroke-width="1"/>`;
+    for (let r = -R; r <= R; r++)
+      g += `<line x1="${X(0)}" y1="${Y(r)}" x2="${X(COLS)}" y2="${Y(r)}" stroke="${r === 0 ? '#111' : 'var(--grid)'}" stroke-width="${r === 0 ? 2.5 : 1}"/>`;
+
+    const red = getComputedStyle(document.documentElement).getPropertyValue('--red').trim();
+    const blue = getComputedStyle(document.documentElement).getPropertyValue('--blue').trim();
+
+    const dashed = st.overlap && showSum;
+    if (showInd || !showSum) {
+      const dash = dashed ? 'stroke-dasharray="7 5"' : '';
+      const sw = dashed ? 2.5 : 4;
+      g += `<polyline points="${pulsePoints(st.aS, prob.A.h)}" fill="none" stroke="${red}" stroke-width="${sw}" ${dash} stroke-linejoin="miter"/>`;
+      g += `<polyline points="${pulsePoints(st.bS, prob.B.h)}" fill="none" stroke="${blue}" stroke-width="${sw}" ${dash} stroke-linejoin="miter"/>`;
+    }
+    // 重なっているときだけ合成波を描く（重なっていなければ個々の波と同じ形）
+    if (showSum && (st.overlap || !showInd)) {
+      const nz = ([a, b]) => a !== 0 || b !== 0;
+      const l = st.sum.findIndex(nz), rgt = COLS - 1 - [...st.sum].reverse().findIndex(nz);
+      if (l >= 0) {
+        const pts = [[l, 0]];
+        for (let c = l; c <= rgt; c++) { pts.push([c, st.sum[c][0]]); pts.push([c + 1, st.sum[c][1]]); }
+        pts.push([rgt + 1, 0]);
+        g += `<polyline points="${pts.map(([c, v]) => `${X(c)},${Y(v)}`).join(' ')}" fill="none" stroke="var(--sum)" stroke-width="4.5" stroke-linejoin="miter"/>`;
+      }
+    }
+    if (showInd || !showSum || !st.overlap) {
+      g += arrow(X(st.aS + prob.A.h.length / 2), 1, red);
+      g += arrow(X(st.bS + prob.B.h.length / 2), -1, blue);
+    }
+    g += `</svg>`;
+    return g;
+  }
+
+  function label(s) { return s === 0 ? '0秒' : `${s}秒後`; }
+
+  function render() {
+    const T = prob.T;
+    const frames = $('frames');
+    const list = $('stack').checked ? [...Array(t + 1).keys()] : [t];
+    frames.innerHTML = list.map(s => `<div class="frame"><div class="lbl">${label(s)}</div>${drawFrame(s)}</div>`).join('');
+
+    let sub;
+    if (t === 0) sub = 'この後、1秒後ごとの波形を考えよう';
+    else if (t === T) sub = 'すれ違いが完了し、それぞれもとの形に戻った（終了）';
+    else if (state(t).overlap) sub = '重なっている部分では、変位を足し合わせる';
+    else sub = 'まだ重なっていない';
+    $('status').innerHTML = `${label(t)}${t === 0 ? '（はじめ）' : ''}<small>${sub}</small>`;
+    $('progress').innerHTML = [...Array(T + 1).keys()].map(s => `<span class="dot ${s <= t ? 'on' : ''}"></span>`).join('');
+
+    $('btnBack').disabled = t === 0;
+    $('btnFirst').disabled = t === 0;
+    $('btnNext').disabled = t === T;
+  }
+
+  $('btnNext').onclick = () => { if (t < prob.T) { t++; render(); } };
+  $('btnBack').onclick = () => { if (t > 0) { t--; render(); } };
+  $('btnFirst').onclick = () => { t = 0; render(); };
+  $('btnNew').onclick = newProblem;
+  ['showInd', 'showSum', 'stack'].forEach(id => $(id).onchange = render);
+  const syncLevel = () => { $('levelWrap').style.display = $('shapeSel').value === 'slant' ? '' : 'none'; };
+  ['shapeSel', 'signSel', 'levelSel'].forEach(id => $(id).onchange = () => { syncLevel(); newProblem(); });
+  syncLevel();
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'SELECT') return;
+    if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); $('btnNext').click(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); $('btnBack').click(); }
+    else if (e.key === 'n' || e.key === 'N') newProblem();
+  });
+
+  newProblem();
+})();
+</script>
+</body>
+</html>
